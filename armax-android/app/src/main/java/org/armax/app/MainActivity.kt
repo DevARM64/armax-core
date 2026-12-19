@@ -409,7 +409,7 @@ private fun PoolPanel(p: PoolStatus, miner: MinerStatus?) {
             trackColor = MaterialTheme.colorScheme.surfaceVariant,
         )
         StatRow {
-            Stat(stringResource(R.string.shares_in_chain), p.shares.toString(), Modifier.weight(1f))
+            Stat(stringResource(R.string.shares_in_chain), if (p.orphans > 0) "${p.shares} (+${p.orphans})" else p.shares.toString(), Modifier.weight(1f))
             Stat(stringResource(R.string.shares_found), (miner?.sharesFound ?: 0L).toString(), Modifier.weight(1f))
         }
     }
@@ -708,6 +708,7 @@ fun SettingsTab(vm: MainViewModel) {
     var minBattery by remember(saved) { mutableIntStateOf(saved.minBattery) }
     var screenOn by remember(saved) { mutableStateOf(saved.mineWithScreenOn) }
     var threads by remember(saved) { mutableStateOf(saved.threads.toString()) }
+    var confirmReset by remember { mutableStateOf(false) }
     val ctx = LocalContext.current
 
     Column(
@@ -792,6 +793,31 @@ fun SettingsTab(vm: MainViewModel) {
                     Text(stringResource(R.string.settings_language_change))
                 }
             }
+        }
+
+        Panel(title = stringResource(R.string.settings_data_section)) {
+            Text(
+                stringResource(R.string.settings_reset_text),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            OutlinedButton(onClick = { confirmReset = true }, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(R.string.settings_reset_button))
+            }
+        }
+        if (confirmReset) {
+            AlertDialog(
+                onDismissRequest = { confirmReset = false },
+                title = { Text(stringResource(R.string.reset_confirm_title)) },
+                text = { Text(stringResource(R.string.reset_confirm_body)) },
+                confirmButton = {
+                    TextButton(onClick = {
+                        confirmReset = false
+                        vm.resetChainData()
+                    }) { Text(stringResource(R.string.reset_confirm_yes)) }
+                },
+                dismissButton = { TextButton(onClick = { confirmReset = false }) { Text(stringResource(R.string.cancel)) } },
+            )
         }
 
         Panel(title = stringResource(R.string.settings_feedback_section)) {

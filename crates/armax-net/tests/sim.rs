@@ -1,3 +1,4 @@
+
 //! Redes simuladas en memoria: varios `Node` conectados por una cola de eventos determinista.
 
 use std::collections::{HashMap, VecDeque};
@@ -816,6 +817,31 @@ fn a_late_joiner_backfills_more_shares_than_the_old_orphan_cap() {
     assert_eq!(net.nodes[1].sharechain().unwrap().len(), 300);
     assert_eq!(net.nodes[1].sharechain().unwrap().tip(), net.nodes[0].sharechain().unwrap().tip());
     assert_eq!(net.nodes[1].share_orphan_count(), 0);
+}
+
+#[test]
+fn a_joiner_gets_the_window_when_the_peer_keeps_more_shares_than_the_orphan_cap() {
+    // ventana 128: el par conserva entre 2·128 y 4·128 shares y el tope de huérfanos es 2·128+64=320.
+    // Con 500 shares el par aún no ha podado (poda por encima de 512) y supera el tope: el que entra
+    // tarde debe quedarse al menos con la ventana completa y con la misma punta.
+    let p = ShareParams { ratio: 4, window: 128 };
+    const NSH: usize = 500;
+    let mut net = Net::new(vec![make_share_node_with(0, true, p), make_share_node_with(1, false, p)]);
+    for _ in 0..NSH {
+        net.mine_share(0);
+    }
+    assert!(net.nodes[0].sharechain().unwrap().len() > 320);
+    net.connect(1, 0);
+    net.run();
+    for _ in 0..800 {
+        net.tick(1);
+        if net.nodes[1].share_orphan_count() == 0 && net.nodes[1].share_queue_len() == 0 && net.nodes[1].sharechain().unwrap().tip().is_some() {
+            break;
+        }
+    }
+    let got = net.nodes[1].sharechain().unwrap().len();
+    assert!(got >= 128, "el que entra tarde solo tiene {got} shares (ventana 128)");
+    assert_eq!(net.nodes[1].sharechain().unwrap().tip(), net.nodes[0].sharechain().unwrap().tip());
 }
 
 #[test]

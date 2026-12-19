@@ -1245,8 +1245,14 @@ impl Node {
         if self.shares.is_none() {
             return;
         }
-        for _ in 0..self.cfg.shares_per_step.max(1) {
+        let mut budget = self.cfg.shares_per_step.max(1);
+        while budget > 0 {
             let Some((peer, share)) = self.share_queue.pop_front() else { break };
+            // un share que ya tenemos no cuesta una ejecución de la VM: no gasta turno
+            if self.shares.as_ref().map_or(false, |sc| sc.contains(&share.id())) {
+                continue;
+            }
+            budget -= 1;
             let keep = share.clone();
             let base = self.base_ids.contains(&share.id());
             match self.process_share_as(Some(peer), share, base) {
@@ -1255,7 +1261,12 @@ impl Node {
                         self.base_ids.clear();
                     }
                 }
-                Err(e) if e.is_orphan() => self.hold_orphan(peer, keep, matches!(e, ShareError::UnknownParent)),
+                // retener un huérfano es barato (no llegó a ejecutarse la VM): no gasta turno, así el
+                // recorrido de la rama hacia atrás no va a 2 shares por evento
+                Err(e) if e.is_orphan() => {
+                    budget += 1;
+                    self.hold_orphan(peer, keep, matches!(e, ShareError::UnknownParent))
+                }
                 // reloj desfasado (el nuestro o el suyo): no se castiga
                 Err(ShareError::Header(HeaderError::TimestampTooFarInFuture { .. })) => {}
                 // con todo su contexto conocido el resultado es determinista: el share es inválido
@@ -1358,13 +1369,25 @@ impl Node {
         }
         let cap = self.shares.as_ref().map_or(0, |sc| sc.params().window * 2 + 64);
         if self.share_orphans.len() >= cap {
-            self.share_orphans.remove(0);
+            // con la sharechain vacía la rama se recorre hacia atrás (del más nuevo al más viejo): lo
+            // que ya retenemos es lo más reciente y es lo que hay que conservar; lo más viejo sobra
+            if self.shares.as_ref().map_or(false, |sc| sc.is_empty()) {
+                self.early_bootstrap();
+                if self.share_orphans.len() >= cap {
+                    return;
+                }
+            } else {
+                self.share_orphans.remove(0);
+            }
         }
         let missing = if block { Some(share.header.prev_hash) } else { share.meta().map(|m| m.prev_share) };
         self.share_orphans.push(ShareOrphan { share, peer, since: self.now, block });
         let Some(missing) = missing else { return };
         if !block && self.share_orphans.iter().any(|o| o.share.id() == missing) {
             return; // ya lo tenemos retenido: lo que falta está más atrás
+        }
+        if !block && self.early_bootstrap() {
+            return;
         }
         if self.orphan_asked.len() >= 1_000 {
             self.orphan_asked.clear();
@@ -1374,9 +1397,12 @@ impl Node {
         }
         let now = self.now;
         let others: HashSet<Hash32> = self.peers.values().flat_map(|q| q.inflight_blocks.keys().copied()).collect();
+        let syncing = self.sync_peer.is_some();
         let Some(p) = self.peers.get_mut(&peer) else { return };
         if block {
-            if !self.ledger.chain().contains(&missing) && !others.contains(&missing) && p.inflight_blocks.len() < MAX_GETBLOCKS {
+            // durante la sincronización de bloques el bloque que falta llegará solo: pedirlo suelto
+            // daría un bloque sin padre y el par sería castigado
+            if !syncing && !self.ledger.chain().contains(&missing) && !others.contains(&missing) && p.inflight_blocks.len() < MAX_GETBLOCKS {
                 p.inflight_blocks.insert(missing, now);
                 self.orphan_asked.insert(missing);
                 self.send(peer, Message::GetBlocks(vec![missing]));
@@ -1395,6 +1421,23 @@ impl Node {
             self.orphan_asked.clear();
             return;
         }
+        // retenidos que ya conocemos se sueltan; los que cuelgan de un share que ya tenemos se validan
+        if let Some(sc) = self.shares.as_ref() {
+            let (ready, rest): (Vec<ShareOrphan>, Vec<ShareOrphan>) = std::mem::take(&mut self.share_orphans)
+                .into_iter()
+                .filter(|o| !sc.contains(&o.share.id()))
+                .partition(|o| !o.block && o.share.meta().map_or(false, |m| sc.contains(&m.prev_share)));
+            self.share_orphans = rest;
+            for o in ready.into_iter().rev() {
+                self.share_queue.push_front((o.peer, o.share));
+            }
+        }
+        if self.share_orphans.is_empty() {
+            return;
+        }
+        if self.early_bootstrap() {
+            return;
+        }
         let Some(sc) = self.shares.as_ref() else { return };
         let held: HashSet<Hash32> = self.share_orphans.iter().map(|o| o.share.id()).collect();
         let missing = self
@@ -1411,6 +1454,74 @@ impl Node {
             self.peers.get_mut(&pid).unwrap().awaiting_shares = Some((m, now));
             self.orphan_asked.insert(m);
             self.send(pid, Message::GetShareChain { from: m, max: MAX_SHARES as u16 });
+        }
+    }
+
+    /// Nos incorporamos con la sharechain vacía, los bloques ya al día y retenemos una ventana entera
+    /// (más margen) en la rama que se pide hacia atrás: no hace falta más historia (el par puede
+    /// conservar hasta 4 ventanas, más de lo que cabe en el tope de huérfanos y de lo que un teléfono
+    /// valida en minutos). El share más antiguo retenido arranca como base y el resto se encadena.
+    fn early_bootstrap(&mut self) -> bool {
+        if self.is_syncing() {
+            return false;
+        }
+        let Some(sc) = self.shares.as_ref() else { return false };
+        // también vale con una sharechain pequeña y suelta (shares recientes que llegaron en vivo sin
+        // su historia): una completa no se toca
+        if sc.len() >= sc.params().window || self.share_orphans.iter().filter(|o| !o.block).count() < sc.params().window + 64 {
+            return false;
+        }
+        if !sc.is_empty() {
+            // lo que ya tenemos se aparta entre los retenidos y se reinicia la sharechain: el
+            // historial recuperado arrancará desde su origen y lo reencadenará delante
+            let params = *sc.params();
+            let Some(tip) = sc.tip() else { return false };
+            let mut old: Vec<Share> = sc.ids_back(&tip, sc.len()).into_iter().filter_map(|id| sc.get(&id).cloned()).collect();
+            old.reverse();
+            self.shares = Some(ShareChain::new(params));
+            let now = self.now;
+            let peer = self.share_orphans.iter().find(|o| !o.block).map(|o| o.peer);
+            if let Some(peer) = peer {
+                for share in old {
+                    self.share_orphans.push(ShareOrphan { share, peer, since: now, block: false });
+                }
+            }
+        }
+        let held: HashSet<Hash32> = self.share_orphans.iter().map(|o| o.share.id()).collect();
+        let base = self
+            .share_orphans
+            .iter()
+            .filter(|o| !o.block)
+            .filter_map(|o| o.share.meta())
+            .map(|m| m.prev_share)
+            .find(|p| !held.contains(p));
+        match base {
+            Some(missing) => {
+                let before = self.share_orphans.len();
+                self.try_bootstrap(missing);
+                if self.share_orphans.len() >= before {
+                    return false;
+                }
+                // lo retenido que no cuelga de la base (tramos más viejos de la rama, ya inútiles) se
+                // descarta: si no, seguiría pidiéndose historia hacia atrás sin fin
+                let mut known: HashSet<Hash32> = self.base_ids.iter().copied().collect();
+                loop {
+                    let mut grew = false;
+                    for o in self.share_orphans.iter().filter(|o| !o.block) {
+                        if let Some(m) = o.share.meta() {
+                            if known.contains(&m.prev_share) && known.insert(o.share.id()) {
+                                grew = true;
+                            }
+                        }
+                    }
+                    if !grew {
+                        break;
+                    }
+                }
+                self.share_orphans.retain(|o| o.block || known.contains(&o.share.id()));
+                true
+            }
+            None => false,
         }
     }
 
@@ -1524,7 +1635,11 @@ impl Node {
                 self.send(id, Message::Ping(n));
             }
         }
-        self.share_orphans.retain(|o| now.saturating_sub(o.since) <= SHARE_ORPHAN_TTL);
+        // mientras se vacía la cola de validación (poniéndonos al día tras entrar tarde, donde cada
+        // share cuesta una ejecución de la VM) los huérfanos retenidos no caducan: se irán soltando
+        if self.share_queue.is_empty() {
+            self.share_orphans.retain(|o| now.saturating_sub(o.since) <= SHARE_ORPHAN_TTL);
+        }
         self.log_orphan_sources();
         self.step_headers();
         self.step_shares();
