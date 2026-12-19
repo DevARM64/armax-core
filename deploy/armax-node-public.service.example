@@ -1,0 +1,22 @@
+# Plantilla para un nodo público voluntario (NO es la semilla del proyecto).
+# Cambia SU_IP_PUBLICA por la IP pública de tu servidor y copia como /etc/systemd/system/armax-node.service
+[Unit]
+Description=ARMax testnet public node (relay, no mining)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=armax
+ExecStart=/opt/armax/armax-node run --network testnet --data /var/lib/armax \
+  --listen 0.0.0.0:8333 --external SU_IP_PUBLICA:8333 \
+  --connect 2.29.163.248:8333 \
+  --pin 2.29.163.248:8333=dcff449ee769c49700e21e4b3a066ca471d3098cec29523fb24624de51d1c617 \
+  --pool --trust-store --max-inbound 40
+Restart=always
+RestartSec=5
+LimitNOFILE=4096
+# la clave del nodo (node.key) vive en --data; haz copia de seguridad
+StateDirectory=armax
+
+[Install]
+WantedBy=multi-user.target

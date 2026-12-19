@@ -115,6 +115,7 @@ fn cfg(net: Network, dir: &TmpDir, name: &str, wallet: Option<PathBuf>, listen: 
         node_key: None,
         pins: vec![],
         max_inbound: None,
+        external: None,
     }
 }
 

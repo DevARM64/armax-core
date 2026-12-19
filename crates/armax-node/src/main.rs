@@ -37,6 +37,8 @@ OPCIONES DE `run`
   --no-governor          sin gobernador térmico (solo para pruebas en PC)
   --trust-store          no re-verificar el PoW del disco al arrancar
   --max-inbound N        máximo de conexiones entrantes (16 por defecto; 1..=1024)
+  --external IP:PUERTO   dirección PÚBLICA con la que este nodo se anuncia a la red (requiere --listen y
+                         --connect a algún nodo conocido); así otros nodos y teléfonos pueden conectarse a él
 
 COMANDOS EN `run` (escríbelos y Enter)
   status | balance | address | send DIRECCIÓN CANTIDAD [COMISIÓN_EN_UNIDADES] | quit
@@ -117,6 +119,13 @@ fn run(args: &[String]) -> Result<(), String> {
     let max_inbound: Option<usize> = arg_value(args, "--max-inbound")
         .map(|v| v.parse::<usize>().ok().filter(|n| (1..=1024).contains(n)).ok_or("--max-inbound espera un número de 1 a 1024"))
         .transpose()?;
+    let external = arg_value(args, "--external").map(|s| parse_external(&s)).transpose()?;
+    if external.is_some() && listen.is_none() {
+        return Err("--external necesita --listen (un nodo que no escucha no puede anunciarse)".into());
+    }
+    if external.is_some() && connect.is_empty() {
+        return Err("--external necesita al menos un --connect: el nodo se anuncia a los pares a los que se conecta".into());
+    }
     let cfg = AppConfig {
         network,
         data_dir,
@@ -134,6 +143,7 @@ fn run(args: &[String]) -> Result<(), String> {
         node_key: None,
         pins,
         max_inbound,
+        external,
     };
     let app = App::start(cfg)?;
     if let Some(a) = app.address_string() {
@@ -228,4 +238,62 @@ fn miners(args: &[String]) -> Result<(), String> {
     }
     println!("Porcentajes por número de shares (el reparto real pesa cada share por su dificultad).");
     Ok(())
+}
+
+/// ¿La IP puede alcanzarse desde internet? (no loopback, privada, enlace local, CGNAT ni sin especificar)
+fn is_public_ip(ip: std::net::IpAddr) -> bool {
+    use std::net::IpAddr;
+    match ip {
+        IpAddr::V4(v4) => {
+            let o = v4.octets();
+            !(v4.is_loopback()
+                || v4.is_private()
+                || v4.is_link_local()
+                || v4.is_unspecified()
+                || v4.is_broadcast()
+                || v4.is_multicast()
+                || (o[0] == 100 && (64..=127).contains(&o[1]))
+                || o[0] == 0)
+        }
+        IpAddr::V6(v6) => {
+            let s = v6.segments();
+            !(v6.is_loopback() || v6.is_unspecified() || v6.is_multicast() || (s[0] & 0xfe00) == 0xfc00 || (s[0] & 0xffc0) == 0xfe80)
+        }
+    }
+}
+
+/// `--external IP:PUERTO` (o NOMBRE:PUERTO): debe resolver a una IP pública y el puerto no puede ser 0.
+fn parse_external(s: &str) -> Result<SocketAddr, String> {
+    let a = resolve(s).map_err(|e| format!("--external: {e}"))?;
+    if a.port() == 0 {
+        return Err("--external: el puerto no puede ser 0".into());
+    }
+    if !is_public_ip(a.ip()) {
+        return Err(format!(
+            "--external: {} no es una IP pública (loopback, red privada, CGNAT o sin especificar). Usa la IP pública de tu servidor o router",
+            a.ip()
+        ));
+    }
+    Ok(a)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn external_rejects_non_public_addresses() {
+        for bad in ["127.0.0.1:8333", "10.1.2.3:8333", "192.168.1.5:8333", "172.16.0.9:8333", "172.31.255.1:8333", "169.254.1.1:8333", "100.64.0.1:8333", "0.0.0.0:8333", "[::1]:8333", "[fd00::1]:8333", "[fe80::1]:8333"] {
+            assert!(parse_external(bad).is_err(), "{bad} debería rechazarse");
+        }
+        assert!(parse_external("8.8.8.8:0").is_err());
+    }
+
+    #[test]
+    fn external_accepts_public_addresses() {
+        assert_eq!(parse_external("2.29.163.248:8333").unwrap().port(), 8333);
+        assert!(parse_external("8.8.8.8:9000").is_ok());
+        assert!(parse_external("172.32.0.1:8333").is_ok(), "172.32 ya no es privada");
+        assert!(parse_external("[2001:4860:4860::8888]:8333").is_ok());
+    }
 }

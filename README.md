@@ -32,6 +32,7 @@ Honest notes:
   `armax-mempool`, `armax-net`, `armax-share`, `armax-thermal`, `armax-node`, `armax-ffi`.
 * `armax-android/` — the Android app (Kotlin + Jetpack Compose), see its own README.
 * `deploy/` — files to run a public seed node on a Linux server.
+* `docs/run-a-public-node.md` — how to run your own public node and help phones connect (testnet).
 
 The Rust workspace has no external crates.
 

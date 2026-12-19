@@ -47,6 +47,9 @@ pub struct AppConfig {
     pub pins: Vec<(SocketAddr, [u8; 32])>,
     /// Máximo de conexiones entrantes (por defecto el de `NodeConfig`).
     pub max_inbound: Option<usize>,
+    /// Dirección pública con la que este nodo (que escucha) se anuncia a sus pares para que otros
+    /// puedan conectarse a él. Solo tiene efecto con `listen`.
+    pub external: Option<SocketAddr>,
 }
 
 /// Instantánea del estado, para la interfaz (texto en el CLI, JSON en el puente).
@@ -169,6 +172,7 @@ impl App {
             // cuesta una ejecución de la VM y se validan pocas por paso
             headers_per_step: if cfg.network == Network::Fast { 1_000 } else { 4 },
             max_inbound: cfg.max_inbound.unwrap_or(NodeConfig::default().max_inbound),
+            external_addr: if cfg.listen.is_some() { cfg.external.map(to_netaddr) } else { None },
             ..NodeConfig::default()
         };
         let mut node = Node::new(

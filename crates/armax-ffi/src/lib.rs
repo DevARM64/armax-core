@@ -559,6 +559,7 @@ pub unsafe extern "C" fn armax_node_start(
             node_key: None,
             pins,
             max_inbound: None,
+            external: None,
         };
         match App::start(cfg) {
             Ok(app) => {
