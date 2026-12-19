@@ -5,7 +5,7 @@ Wants=network-online.target
 
 [Service]
 User=armax
-ExecStart=/opt/armax/armax-node run --network testnet --data /var/lib/armax --listen 0.0.0.0:8333 --pool
+ExecStart=/opt/armax/armax-node run --network testnet --data /var/lib/armax --listen 0.0.0.0:8333 --pool --trust-store --max-inbound 40
 Restart=always
 RestartSec=5
 LimitNOFILE=4096

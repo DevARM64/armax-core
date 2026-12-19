@@ -497,3 +497,46 @@ fn a_base_with_a_forged_payout_after_its_window_is_rejected_but_shares_before_it
     let forged = reseal(forged);
     assert!(matches!(late.add(forged, &chain, NOW, &mut SkipPow), Err(ShareError::BadPayout(_))));
 }
+
+#[test]
+fn a_node_with_an_incomplete_window_refuses_to_build_a_share_template() {
+    // con la ventana incompleta el reparto saldría truncado y los nodos con la historia completa
+    // lo rechazarían: mejor no construir la plantilla (el minero cae a bloque en solitario)
+    let params = ShareParams { ratio: 4, window: 4 };
+    let (chain, ids) = chain_with(1);
+    let parent = *ids.last().unwrap();
+    let mut full = ShareChain::new(params);
+    let mut all = vec![];
+    for i in 0..12u8 {
+        let t = full.template(&chain, parent, addr(1 + i % 2), ts_after(&chain, &parent)).unwrap();
+        all.push(t.clone());
+        add_ok(&mut full, &chain, t);
+    }
+    // la completa sí construye
+    assert!(full.template(&chain, parent, addr(9), ts_after(&chain, &parent)).is_ok());
+    let mut late = ShareChain::new(params);
+    late.add_base(all[4].clone(), &chain, NOW, &mut SkipPow).unwrap();
+    // base sola (profundidad 1) y base + 1 (2): ventana incompleta
+    assert!(matches!(late.template(&chain, parent, addr(9), ts_after(&chain, &parent)), Err(ShareError::BadPayout(_))));
+    late.add(all[5].clone(), &chain, NOW, &mut SkipPow).unwrap();
+    assert!(matches!(late.template(&chain, parent, addr(9), ts_after(&chain, &parent)), Err(ShareError::BadPayout(_))));
+    // base + 2 = window - 1 shares: ya construye, y lo que construye es válido para la completa
+    late.add(all[6].clone(), &chain, NOW, &mut SkipPow).unwrap();
+    assert!(late.template(&chain, parent, addr(9), ts_after(&chain, &parent)).is_ok());
+}
+
+#[test]
+fn explain_reject_names_the_first_difference() {
+    let params = ShareParams { ratio: 4, window: 4 };
+    let (chain, ids) = chain_with(1);
+    let parent = *ids.last().unwrap();
+    let mut sc = ShareChain::new(params);
+    for i in 0..6u8 {
+        let t = sc.template(&chain, parent, addr(1 + i % 2), ts_after(&chain, &parent)).unwrap();
+        add_ok(&mut sc, &chain, t);
+    }
+    let mut s = craft(&sc, &chain, parent, sc.tip(), addr(5));
+    s.coinbase.outputs[0].amount += 1;
+    let txt = sc.explain_reject(&s, &chain);
+    assert!(txt.contains("monto: recibido"), "{txt}");
+}

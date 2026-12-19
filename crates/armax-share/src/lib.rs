@@ -20,4 +20,4 @@ pub mod store;
 pub use payout::payout;
 pub use share::{make_extra, Share, ShareMeta, EXTRA_LEN, MAX_SHARE_BYTES, MAX_SHARE_TXS, MAX_SHARE_TX_BYTES, NO_PREV, SHARE_MAGIC};
 pub use sharechain::{share_target, share_weight, AddShare, ShareChain, ShareError, ShareParams};
-pub use store::{ShareLoadReport, ShareStore, ShareStoreError};
+pub use store::{read_shares_readonly, ShareLoadReport, ShareStore, ShareStoreError};

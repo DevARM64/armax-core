@@ -18,6 +18,8 @@ USO
   armax-node new-wallet --wallet ARCHIVO
   armax-node address    --wallet ARCHIVO
   armax-node run --data DIR --network fast|devnet|testnet [opciones]
+  armax-node miners --network RED --data DIR [--window N] [--top N]
+                         reparto de shares por dirección (lee DIR/shares.db sin modificarlo)
 
 OPCIONES DE `run`
   --listen IP:PUERTO     acepta conexiones entrantes (nodo de servicio)
@@ -34,6 +36,7 @@ OPCIONES DE `run`
   --no-temp              minar aunque no se lea la temperatura
   --no-governor          sin gobernador térmico (solo para pruebas en PC)
   --trust-store          no re-verificar el PoW del disco al arrancar
+  --max-inbound N        máximo de conexiones entrantes (16 por defecto; 1..=1024)
 
 COMANDOS EN `run` (escríbelos y Enter)
   status | balance | address | send DIRECCIÓN CANTIDAD [COMISIÓN_EN_UNIDADES] | quit
@@ -78,6 +81,7 @@ fn real_main(args: &[String]) -> Result<(), String> {
             Ok(())
         }
         Some("run") => run(args),
+        Some("miners") => miners(args),
         _ => {
             println!("{HELP}");
             Ok(())
@@ -110,6 +114,9 @@ fn run(args: &[String]) -> Result<(), String> {
         thermal.mem_per_thread_mib = 1;
         thermal.mem_headroom_mib = 0;
     }
+    let max_inbound: Option<usize> = arg_value(args, "--max-inbound")
+        .map(|v| v.parse::<usize>().ok().filter(|n| (1..=1024).contains(n)).ok_or("--max-inbound espera un número de 1 a 1024"))
+        .transpose()?;
     let cfg = AppConfig {
         network,
         data_dir,
@@ -126,6 +133,7 @@ fn run(args: &[String]) -> Result<(), String> {
         sensors: None,
         node_key: None,
         pins,
+        max_inbound,
     };
     let app = App::start(cfg)?;
     if let Some(a) = app.address_string() {
@@ -180,5 +188,44 @@ fn run(args: &[String]) -> Result<(), String> {
         }
     }
     app.shutdown();
+    Ok(())
+}
+
+/// `miners`: cuántos shares de la ventana tiene cada dirección (por número de shares, no por peso).
+fn miners(args: &[String]) -> Result<(), String> {
+    let network = Network::parse(&arg_value(args, "--network").ok_or("falta --network fast|devnet|testnet")?)
+        .ok_or("red desconocida (usa fast, devnet o testnet)")?;
+    let data_dir = PathBuf::from(arg_value(args, "--data").ok_or("falta --data DIR")?);
+    let window: usize = match arg_value(args, "--window") {
+        Some(v) => v.parse().ok().filter(|n| *n >= 1).ok_or("--window espera un número ≥ 1")?,
+        None => network.share_params().window,
+    };
+    let top: usize = match arg_value(args, "--top") {
+        Some(v) => v.parse().ok().filter(|n| *n >= 1).ok_or("--top espera un número ≥ 1")?,
+        None => 20,
+    };
+    let path = data_dir.join("shares.db");
+    let shares = armax_share::read_shares_readonly(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let total_file = shares.len();
+    let start = total_file.saturating_sub(window);
+    let mut counts: std::collections::HashMap<armax_chain::Address, usize> = std::collections::HashMap::new();
+    let mut n = 0usize;
+    for sh in &shares[start..] {
+        if let Some(m) = sh.meta() {
+            *counts.entry(m.miner).or_insert(0) += 1;
+            n += 1;
+        }
+    }
+    let mut v: Vec<_> = counts.into_iter().collect();
+    v.sort_by(|a, b| b.1.cmp(&a.1).then(a.0 .0.cmp(&b.0 .0)));
+    println!("{total_file} shares en el archivo; se analizan los últimos {n} (ventana {window}). Direcciones distintas: {}", v.len());
+    for (i, (a, c)) in v.iter().take(top).enumerate() {
+        println!("{:>3}. {}  {:>6} shares  {:>5.1} %", i + 1, encode(a), c, 100.0 * *c as f64 / n.max(1) as f64);
+    }
+    if v.len() > top {
+        let rest: usize = v[top..].iter().map(|x| x.1).sum();
+        println!("     ... y {} direcciones más con {} shares ({:.1} %)", v.len() - top, rest, 100.0 * rest as f64 / n.max(1) as f64);
+    }
+    println!("Porcentajes por número de shares (el reparto real pesa cada share por su dificultad).");
     Ok(())
 }

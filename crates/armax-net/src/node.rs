@@ -88,6 +88,10 @@ pub struct NodeConfig {
     pub connect_backoff: u64,
     pub max_inflight_blocks: usize,
     pub max_addrbook: usize,
+    /// Máximo de conexiones entrantes simultáneas desde la misma IP.
+    pub max_per_ip: usize,
+    /// Máximo de conexiones entrantes simultáneas desde la misma subred (IPv4 /24, IPv6 /64).
+    pub max_per_subnet: usize,
 }
 
 impl Default for NodeConfig {
@@ -112,6 +116,8 @@ impl Default for NodeConfig {
             connect_backoff: 60,
             max_inflight_blocks: 16,
             max_addrbook: 1_000,
+            max_per_ip: 3,
+            max_per_subnet: 4,
         }
     }
 }
@@ -215,6 +221,18 @@ struct TrustedPow {
 const MAX_TRUSTED: usize = 20_000;
 
 /// IP legible (IPv4 mapeada como a.b.c.d; otra, en hex).
+/// ¿Misma subred? IPv4 (mapeada en IPv6): mismos 3 primeros octetos (/24); IPv6: mismos 8 primeros bytes (/64).
+fn same_subnet(a: &[u8; 16], b: &[u8; 16]) -> bool {
+    let v4 = |x: &[u8; 16]| x[..10].iter().all(|&c| c == 0) && x[10] == 0xff && x[11] == 0xff;
+    if v4(a) && v4(b) {
+        a[12..15] == b[12..15]
+    } else if v4(a) != v4(b) {
+        false
+    } else {
+        a[..8] == b[..8]
+    }
+}
+
 fn fmt_ip(ip: &[u8; 16]) -> String {
     if ip[..10] == [0u8; 10] && ip[10] == 0xff && ip[11] == 0xff {
         format!("{}.{}.{}.{}", ip[12], ip[13], ip[14], ip[15])
@@ -275,6 +293,8 @@ pub struct Node {
     share_store: Option<ShareStore>,
     share_queue: VecDeque<(PeerId, Share)>,
     share_orphans: Vec<ShareOrphan>,
+    /// Último instante en que se anotó en el registro de dónde vienen los huérfanos.
+    orphan_log_at: u64,
     /// Ids que ya pedimos por ser lo que falta a un huérfano (evita repetir la petición).
     orphan_asked: HashSet<Hash32>,
     /// Shares que deben admitirse como base de una sharechain vacía (ver `try_bootstrap`).
@@ -322,6 +342,7 @@ impl Node {
             share_store: None,
             share_queue: VecDeque::new(),
             share_orphans: vec![],
+            orphan_log_at: 0,
             orphan_asked: HashSet::new(),
             base_ids: HashSet::new(),
             events: Vec::new(),
@@ -529,7 +550,15 @@ impl Node {
     fn on_connected(&mut self, peer: PeerId, addr: NetAddr, inbound: bool) {
         self.connecting.remove(&key(&addr));
         let inbound_count = self.peers.values().filter(|p| p.inbound).count();
-        if self.is_banned(&addr.ip) || (inbound && (!self.cfg.serve || inbound_count >= self.cfg.max_inbound)) {
+        let same_ip = self.peers.values().filter(|p| p.inbound && p.addr.ip == addr.ip).count();
+        let same_net = self.peers.values().filter(|p| p.inbound && same_subnet(&p.addr.ip, &addr.ip)).count();
+        if self.is_banned(&addr.ip)
+            || (inbound
+                && (!self.cfg.serve
+                    || inbound_count >= self.cfg.max_inbound
+                    || same_ip >= self.cfg.max_per_ip
+                    || same_net >= self.cfg.max_per_subnet))
+        {
             self.out.push(Action::Disconnect(peer));
             return;
         }
@@ -1230,7 +1259,18 @@ impl Node {
                 // reloj desfasado (el nuestro o el suyo): no se castiga
                 Err(ShareError::Header(HeaderError::TimestampTooFarInFuture { .. })) => {}
                 // con todo su contexto conocido el resultado es determinista: el share es inválido
-                Err(_) => self.misbehave(peer, self.cfg.ban_threshold),
+                Err(e) => {
+                    let who = self.peers.get(&peer).map(|p| fmt_ip(&p.addr.ip)).unwrap_or_else(|| "?".into());
+                    self.log(format!("share inválido de {who}: {e:?}"));
+                    if matches!(e, ShareError::BadPayout(_)) {
+                        let detail = match self.shares.as_ref() {
+                            Some(sc) => sc.explain_reject(&keep, self.ledger.chain()),
+                            None => String::new(),
+                        };
+                        self.log(format!("detalle del share rechazado de {who}: {detail}"));
+                    }
+                    self.misbehave(peer, self.cfg.ban_threshold)
+                }
             }
         }
     }
@@ -1302,6 +1342,16 @@ impl Node {
 
     /// Retiene un share al que le falta su anterior o su bloque padre y pide lo que falta.
     fn hold_orphan(&mut self, peer: PeerId, share: Share, block: bool) {
+        // un share de un bloque mucho más viejo que la punta (fuera de la ventana de reparto, con
+        // margen) no puede llegar a servirnos: no se retiene ni se pide lo que le falta. Un par con
+        // una sharechain antigua (p. ej. un teléfono que estuvo semanas apagado) no debe llenar el tope.
+        if let Some(sc) = self.shares.as_ref() {
+            let p = sc.params();
+            let horizon = (p.window as u64 * 2) / p.ratio.max(1) + 64;
+            if share.header.height.saturating_add(horizon) < self.ledger.tip_height() {
+                return;
+            }
+        }
         let id = share.id();
         if self.share_orphans.iter().any(|o| o.share.id() == id) {
             return;
@@ -1475,11 +1525,48 @@ impl Node {
             }
         }
         self.share_orphans.retain(|o| now.saturating_sub(o.since) <= SHARE_ORPHAN_TTL);
+        self.log_orphan_sources();
         self.step_headers();
         self.step_shares();
         self.retry_orphan_requests();
         self.maybe_sync();
         self.connect_more();
+    }
+
+    /// Diagnóstico: con muchos huérfanos retenidos, anota cada minuto de qué pares vienen (IP,
+    /// cantidad, antigüedad máxima) y entre qué alturas de bloque están frente a nuestra punta.
+    fn log_orphan_sources(&mut self) {
+        const MIN_TO_LOG: usize = 100;
+        if self.share_orphans.len() < MIN_TO_LOG || self.now.saturating_sub(self.orphan_log_at) < 60 {
+            return;
+        }
+        self.orphan_log_at = self.now;
+        let mut by_peer: HashMap<PeerId, (usize, u64)> = HashMap::new();
+        let (mut lo, mut hi) = (u64::MAX, 0u64);
+        for o in &self.share_orphans {
+            let e = by_peer.entry(o.peer).or_insert((0, 0));
+            e.0 += 1;
+            e.1 = e.1.max(self.now.saturating_sub(o.since));
+            let h = o.share.header.height;
+            lo = lo.min(h);
+            hi = hi.max(h);
+        }
+        let mut v: Vec<(PeerId, (usize, u64))> = by_peer.into_iter().collect();
+        v.sort_by(|a, b| b.1 .0.cmp(&a.1 .0));
+        let parts: Vec<String> = v
+            .iter()
+            .take(5)
+            .map(|(id, (n, age))| {
+                let who = self.peers.get(id).map(|p| fmt_ip(&p.addr.ip)).unwrap_or_else(|| "(desconectado)".into());
+                format!("{who}={n} (más viejo {age}s)")
+            })
+            .collect();
+        let tip = self.ledger.tip_height();
+        self.log(format!(
+            "huérfanos retenidos: {} | de bloque {lo} a {hi} (nuestra punta {tip}) | por par: {}",
+            self.share_orphans.len(),
+            parts.join(", ")
+        ));
     }
 
     fn connect_more(&mut self) {

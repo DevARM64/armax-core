@@ -226,6 +226,56 @@ impl ShareChain {
         (mine * 1_000_000 / total) as u32
     }
 
+    /// Texto de diagnóstico de por qué un share con `BadPayout` no cuadra con lo que este nodo
+    /// calcula (altura, profundidad del anterior, salidas y montos recibidos frente a esperados).
+    /// Solo para el registro: no valida nada.
+    pub fn explain_reject(&self, share: &Share, chain: &Chain) -> String {
+        let Some(meta) = share.meta() else { return "sin metadatos".to_string() };
+        let (h, cb) = (&share.header, &share.coinbase);
+        let prev_entry = self.entries.get(&meta.prev_share);
+        let (depth, rooted) = prev_entry.map(|p| (p.depth, p.rooted)).unwrap_or((0, true));
+        let weight = share_weight(&h.target, self.params.ratio);
+        let prev_id = prev_entry.map(|_| meta.prev_share);
+        let expected = self.next_payout(prev_id, meta.miner, weight);
+        let amounts = chain.expected_amounts(&h.prev_hash, h.height, &expected, &h.target, cb.fees);
+        let short = |a: &Address| format!("{:02x}{:02x}{:02x}{:02x}", a.0[0], a.0[1], a.0[2], a.0[3]);
+        let mut out = format!(
+            "altura={} prev_share_conocido={} prev_depth={} rooted={} fees={} minero={} salidas recibidas={} esperadas={}",
+            h.height,
+            prev_entry.is_some(),
+            depth,
+            rooted,
+            cb.fees,
+            short(&meta.miner),
+            cb.outputs.len(),
+            expected.len()
+        );
+        for (i, o) in cb.outputs.iter().enumerate() {
+            match expected.get(i) {
+                None => out.push_str(&format!(" | salida {i} sobra"))
+                ,
+                Some((a, ppm)) => {
+                    let amt = amounts.get(i).copied().unwrap_or(0);
+                    if o.address != *a || o.share_ppm != *ppm {
+                        out.push_str(&format!(
+                            " | salida {i} reparto: recibido {}:{}ppm esperado {}:{}ppm",
+                            short(&o.address),
+                            o.share_ppm,
+                            short(a),
+                            ppm
+                        ));
+                        break;
+                    }
+                    if o.amount != amt {
+                        out.push_str(&format!(" | salida {i} monto: recibido {} esperado {} ({})", o.amount, amt, short(a)));
+                        break;
+                    }
+                }
+            }
+        }
+        out
+    }
+
     /// Valida un share y, si es correcto, lo incorpora.
     pub fn add(
         &mut self,
@@ -385,6 +435,11 @@ impl ShareChain {
         if let Some(p) = prev.and_then(|t| self.entries.get(&t)) {
             if info.height + 1 < p.share.header.height {
                 return Err(ShareError::ParentRegresses);
+            }
+            // misma condición que el validador (`window_known`): con la ventana incompleta el reparto
+            // saldría truncado y los nodos con la historia completa rechazarían (y vetarían) el share
+            if !(p.rooted || p.depth >= self.params.window.saturating_sub(1) as u64) {
+                return Err(ShareError::BadPayout("ventana de reparto incompleta"));
             }
         }
         let shares = self.next_payout(prev, miner, weight);

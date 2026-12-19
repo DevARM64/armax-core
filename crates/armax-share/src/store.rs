@@ -101,6 +101,38 @@ fn tmp_path(path: &Path) -> PathBuf {
     PathBuf::from(s)
 }
 
+/// Lee los shares de un `shares.db` **sin modificarlo** (ni recortar ni compactar): para
+/// herramientas de diagnóstico que corren junto a un nodo en marcha. Se detiene en el primer
+/// registro incompleto o dañado y devuelve lo leído hasta ahí.
+pub fn read_shares_readonly(path: &Path) -> Result<Vec<Share>, ShareStoreError> {
+    let mut f = File::open(path)?;
+    let mut all = Vec::new();
+    f.read_to_end(&mut all)?;
+    if (all.len() as u64) < HEAD_LEN || &all[..8] != MAGIC {
+        return Err(ShareStoreError::BadHeader);
+    }
+    let data = &all[HEAD_LEN as usize..];
+    let mut out = Vec::new();
+    let mut pos = 0usize;
+    while pos + 4 <= data.len() {
+        let rest = &data[pos..];
+        let len = u32::from_le_bytes(rest[..4].try_into().unwrap()) as usize;
+        if len == 0 || len > MAX_SHARE_BYTES || rest.len() < 4 + len + 8 {
+            break;
+        }
+        let payload = &rest[4..4 + len];
+        if rest[4 + len..4 + len + 8] != checksum(payload) {
+            break;
+        }
+        match Share::from_bytes(payload) {
+            Ok(sh) => out.push(sh),
+            Err(_) => break,
+        }
+        pos += 4 + len + 8;
+    }
+    Ok(out)
+}
+
 impl ShareStore {
     /// Abre (o crea) el archivo y rellena `sc`, que debe estar vacía, con lo que contiene.
     /// `chain` debe tener ya todos los bloques cargados (los shares cuelgan de ellos).
