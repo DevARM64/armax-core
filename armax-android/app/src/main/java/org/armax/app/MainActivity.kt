@@ -430,6 +430,7 @@ private fun timeText(ts: Long?): String =
 fun HistoryTab(vm: MainViewModel) {
     val running by NodeState.running.collectAsStateWithLifecycle()
     val items by vm.history.collectAsStateWithLifecycle()
+    val nodeStatus by NodeState.status.collectAsStateWithLifecycle()
     val clipboard = LocalClipboardManager.current
 
     // mientras la pestaña está abierta y el nodo corre, se relee cada 5 s
@@ -449,6 +450,21 @@ fun HistoryTab(vm: MainViewModel) {
             Text(stringResource(R.string.history_stopped), color = MaterialTheme.colorScheme.onSurfaceVariant)
         } else if (items.isEmpty()) {
             Text(stringResource(R.string.history_empty), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            val st = nodeStatus
+            if (st != null) {
+                val pool = st.pool
+                val ppm = pool?.myPpm
+                if (pool != null && ppm != null) {
+                    // millonésimas -> porcentaje con dos decimales
+                    val pct = String.format(java.util.Locale.getDefault(), "%.2f", ppm / 10_000.0)
+                    Text(
+                        stringResource(R.string.history_empty_pool, pct, st.miner?.sharesFound ?: 0L),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else if (pool == null) {
+                    Text(stringResource(R.string.history_empty_nopool), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
         }
         items.forEach { e ->
             val incoming = e.kind == "mined" || e.kind == "received"
@@ -735,6 +751,11 @@ fun SettingsTab(vm: MainViewModel) {
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             )
             Text(
+                stringResource(R.string.settings_threads_note),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
                 stringResource(R.string.settings_governor_note),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -773,12 +794,34 @@ fun SettingsTab(vm: MainViewModel) {
             }
         }
 
+        Panel(title = stringResource(R.string.settings_feedback_section)) {
+            Text(
+                stringResource(R.string.settings_feedback_text),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            OutlinedButton(onClick = { openFeedback(ctx) }, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(R.string.settings_feedback_button))
+            }
+        }
+
         Panel(title = stringResource(R.string.settings_about_section)) {
             val coreVersion = remember { runCatching { Armax.version() }.getOrDefault("?") }
+            val appVersion = remember { runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: "?" }
+            Text(stringResource(R.string.settings_app_version, appVersion), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
             Text(stringResource(R.string.settings_core_version, coreVersion), style = MaterialTheme.typography.bodySmall)
             Text(stringResource(R.string.dev_warning), style = MaterialTheme.typography.bodySmall, color = warningColor())
         }
     }
+}
+
+/** Abre un issue nuevo en GitHub con la versión de la app y de Android ya escritas (la persona las ve y puede editarlas). */
+private fun openFeedback(ctx: Context) {
+    val version = runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: "?"
+    val body = "App version: $version\nAndroid: ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})\nDevice: ${Build.MANUFACTURER} ${Build.MODEL}\n\nWhat happened:\n\n"
+    val url = "https://github.com/DevARM64/armax-core/issues/new?body=" + Uri.encode(body)
+    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    runCatching { ctx.startActivity(intent) }
 }
 
 /** Ajuste de idioma por app (Android 13+). */

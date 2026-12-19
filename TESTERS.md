@@ -6,7 +6,7 @@
 > y el software **no ha sido auditado**. No uses en ella una frase de respaldo que uses en otro lado.
 
 ## Qué necesitas
-* Teléfono **Android 8+ de 64 bits (arm64)**. Recomendado: 4 GB de RAM o más (cada hilo de minado usa ~384 MiB).
+* Teléfono **Android 8+ de 64 bits (arm64)**. Recomendado: 4 GB de RAM o más (cada hilo de minado usa ~384 MiB). La app permite como máximo **4 hilos** a propósito; el gobernador térmico puede usar menos según la memoria libre, la temperatura y la batería.
 * Datos móviles o Wi-Fi, y paciencia: con un solo teléfono un bloque tarda ~5 minutos.
 * No es necesario configurar nada de red: la app trae el nodo semilla del proyecto.
 
@@ -39,7 +39,7 @@ Nos interesa especialmente: no sincroniza, se cierra, se calienta o gasta mucha 
 > software is **unaudited**. Do not use a recovery phrase that you use anywhere else.
 
 ### Requirements
-* **64-bit (arm64) Android 8+** phone. 4 GB RAM or more recommended (each mining thread uses ~384 MiB).
+* **64-bit (arm64) Android 8+** phone. 4 GB RAM or more recommended (each mining thread uses ~384 MiB). The app allows **4 threads at most**, on purpose; the thermal governor may use fewer depending on free memory, temperature and battery.
 * Mobile data or Wi-Fi, and patience: with a single phone a block takes ~5 minutes.
 * No network setup needed: the app ships with the project's seed node.
 

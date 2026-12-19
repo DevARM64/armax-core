@@ -147,4 +147,13 @@
     <string name="scan_button">Scan QR</string>
     <string name="scan_prompt">Point the camera at an ARMax address QR</string>
     <string name="scan_invalid">That QR is not an ARMax address</string>
+
+    <!-- 0.1.6 -->
+    <string name="history_empty_pool">Your share of the pool right now: %1$s %%. Shares you have found: %2$d. Mining rewards arrive in the blocks the pool finds, so with a small share it can take a while before the first one shows up here.</string>
+    <string name="history_empty_nopool">You are not in the pool: you only earn when you find a whole block yourself, which is rare on a phone. Turn on “Join the pool (P2Pool)” in Settings.</string>
+    <string name="settings_threads_note">The app allows up to 4 threads on purpose. Each thread uses about 384 MiB of memory, and the governor may use fewer depending on free memory, temperature and battery.</string>
+    <string name="settings_feedback_section">Feedback</string>
+    <string name="settings_feedback_text">Found a problem or have an idea? Open an issue on GitHub. Please do not include your recovery phrase, keys or IP addresses.</string>
+    <string name="settings_feedback_button">Report on GitHub</string>
+    <string name="settings_app_version">ARMax app version %1$s</string>
 </resources>

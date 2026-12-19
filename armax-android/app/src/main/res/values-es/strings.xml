@@ -147,4 +147,13 @@
     <string name="scan_button">Escanear QR</string>
     <string name="scan_prompt">Apunta la cámara al QR de una dirección ARMax</string>
     <string name="scan_invalid">Ese QR no es una dirección ARMax</string>
+
+    <!-- 0.1.6 -->
+    <string name="history_empty_pool">Tu parte del pool ahora: %1$s %%. Shares que has encontrado: %2$d. Las recompensas de minado llegan en los bloques que encuentra el pool, así que con una parte pequeña puede tardar en aparecer el primero aquí.</string>
+    <string name="history_empty_nopool">No estás en el pool: solo ganas si encuentras tú solo un bloque entero, algo raro en un teléfono. Activa «Participar en el pool (P2Pool)» en Ajustes.</string>
+    <string name="settings_threads_note">La app permite hasta 4 hilos a propósito. Cada hilo usa unos 384 MiB de memoria, y el gobernador puede usar menos según la memoria libre, la temperatura y la batería.</string>
+    <string name="settings_feedback_section">Comentarios</string>
+    <string name="settings_feedback_text">¿Encontraste un problema o tienes una idea? Abre un issue en GitHub. No incluyas tu frase de recuperación, llaves ni direcciones IP.</string>
+    <string name="settings_feedback_button">Reportar en GitHub</string>
+    <string name="settings_app_version">Versión de la app ARMax %1$s</string>
 </resources>

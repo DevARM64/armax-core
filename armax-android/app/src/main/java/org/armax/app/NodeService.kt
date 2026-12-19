@@ -13,10 +13,13 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
 import android.os.BatteryManager
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.util.Log
+import com.sun.jna.Pointer
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import org.json.JSONObject
@@ -32,6 +35,12 @@ class NodeService : Service() {
         const val ACTION_STOP = "org.armax.app.STOP"
         private const val CHANNEL = "armax_node"
         private const val NOTIF_ID = 1
+        /** Segundos seguidos con 0 pares tras los que se reinicia el nodo. */
+        private const val NO_PEERS_RESTART_AFTER = 90
+        /** Segundos mínimos entre dos reinicios automáticos. */
+        private const val AUTO_RESTART_COOLDOWN = 300
+        /** Reinicios automáticos seguidos permitidos sin que aparezca ningún par. */
+        private const val MAX_AUTO_RESTARTS = 3
 
         fun sealedFile(ctx: Context) = File(ctx.filesDir, "wallet.sealed")
         /** Cada red guarda su cadena aparte (el archivo de bloques lleva el génesis de su red). `fast` conserva la carpeta original. */
@@ -66,13 +75,26 @@ class NodeService : Service() {
         return START_STICKY
     }
 
-    private fun nodeLoop() {
+    /** Arranca el nodo con los ajustes y la cartera guardados y devuelve su manejador. */
+    private fun launchNode(): Pointer {
         val ctx = applicationContext
+        val sealed = sealedFile(ctx).readBytes()
+        val settings = SettingsStore(ctx).load()
+        dataDir(ctx, settings.network).mkdirs()
+        return Armax.startNode(configJson(settings), KeystoreVault().native(), sealed)
+    }
+
+    /** ¿Hay alguna red con la que conectar? (si no la hay, reiniciar el nodo no sirve de nada). */
+    private fun hasNetwork(): Boolean = try {
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        cm.activeNetwork != null
+    } catch (e: Throwable) {
+        true
+    }
+
+    private fun nodeLoop() {
         val handle = try {
-            val sealed = sealedFile(ctx).readBytes()
-            val settings = SettingsStore(ctx).load()
-            dataDir(ctx, settings.network).mkdirs()
-            Armax.startNode(configJson(settings), KeystoreVault().native(), sealed)
+            launchNode()
         } catch (e: Throwable) {
             NodeState.setError(e.message ?: e.toString())
             stopSelf()
@@ -85,11 +107,37 @@ class NodeService : Service() {
         wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "armax:node").also { it.acquire() }
 
         var tick = 0
+        // segundos seguidos sin ningún par, y último reinicio automático (en ticks de 1 s)
+        var noPeersTicks = 0
+        var lastAutoRestart = -AUTO_RESTART_COOLDOWN
+        var failedRestarts = 0
         while (loopRunning) {
             try {
                 if (tick % 5 == 0) pushSensors(pm)
-                NodeState.withHandle { h -> NodeState.publish(Armax.status(h)) }
+                val st = NodeState.withHandle { h -> Armax.status(h).also { NodeState.publish(it) } }
                 if (tick % 15 == 0) updateNotification()
+                noPeersTicks = if (st != null && st.peers == 0) noPeersTicks + 1 else 0
+                if (st != null && st.peers > 0) failedRestarts = 0
+                // el nodo se queda a veces en 0 pares y solo se arregla reiniciándolo: se reinicia solo,
+                // como mucho una vez cada 5 minutos, solo si el teléfono tiene red y dejando de intentarlo
+                // tras 3 reinicios seguidos que no sirvieron (p. ej. si el servidor al que conecta está caído)
+                if (noPeersTicks >= NO_PEERS_RESTART_AFTER && failedRestarts < MAX_AUTO_RESTARTS &&
+                    tick - lastAutoRestart >= AUTO_RESTART_COOLDOWN && hasNetwork()
+                ) {
+                    Log.i("ArmaxNode", "0 pares durante $noPeersTicks s: reinicio el nodo")
+                    lastAutoRestart = tick
+                    noPeersTicks = 0
+                    failedRestarts++
+                    NodeState.stopNode()
+                    try {
+                        NodeState.nodeStarted(launchNode())
+                    } catch (e: Throwable) {
+                        NodeState.setError(e.message ?: e.toString())
+                        loopRunning = false
+                        stopSelf()
+                        break
+                    }
+                }
             } catch (e: Throwable) {
                 NodeState.setError(e.message ?: e.toString())
             }
