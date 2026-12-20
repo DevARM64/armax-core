@@ -30,7 +30,7 @@ use armax_chain::{Chain, SharePowCheck};
 use armax_pow::Hash32;
 use armax_vm::sha256::sha256;
 
-use crate::share::{Share, MAX_SHARE_BYTES};
+use crate::share::{Share, MAX_SHARE_BYTES, NO_PREV};
 use crate::sharechain::ShareChain;
 
 pub const MAGIC: &[u8; 8] = b"ARMAXSH2";
@@ -133,6 +133,61 @@ pub fn read_shares_readonly(path: &Path) -> Result<Vec<Share>, ShareStoreError> 
     Ok(out)
 }
 
+/// Aplica los shares leídos: desde la raíz (share cuyo anterior no está en el archivo) con más
+/// descendientes, cada padre antes que sus hijos. Lo que no cuelga de esa raíz se cuenta como rechazado.
+fn apply_in_order(
+    shares: Vec<Share>,
+    chain: &Chain,
+    sc: &mut ShareChain,
+    now: u64,
+    pow: &mut dyn SharePowCheck,
+    report: &mut ShareLoadReport,
+) {
+    use std::collections::{HashMap, HashSet};
+    let n = shares.len();
+    let ids: Vec<Hash32> = shares.iter().map(|s| s.id()).collect();
+    let prevs: Vec<Hash32> = shares.iter().map(|s| s.meta().map_or(NO_PREV, |m| m.prev_share)).collect();
+    let known: HashSet<Hash32> = ids.iter().copied().collect();
+    let mut children: HashMap<Hash32, Vec<usize>> = HashMap::new();
+    for (i, p) in prevs.iter().enumerate() {
+        children.entry(*p).or_default().push(i);
+    }
+    // tamaño del subárbol de cada raíz (recorrido iterativo)
+    let subtree = |root: usize| -> usize {
+        let mut seen: HashSet<Hash32> = HashSet::new();
+        let mut stack = vec![root];
+        while let Some(i) = stack.pop() {
+            if !seen.insert(ids[i]) {
+                continue;
+            }
+            if let Some(c) = children.get(&ids[i]) {
+                stack.extend(c.iter().copied());
+            }
+        }
+        seen.len()
+    };
+    let root = (0..n).filter(|&i| prevs[i] == NO_PREV || !known.contains(&prevs[i])).max_by_key(|&i| subtree(i));
+    let Some(root) = root else {
+        report.skipped += n;
+        return;
+    };
+    let mut visited: HashSet<Hash32> = HashSet::new();
+    let mut queue = std::collections::VecDeque::from([root]);
+    while let Some(i) = queue.pop_front() {
+        if !visited.insert(ids[i]) {
+            continue;
+        }
+        match sc.add_base(shares[i].clone(), chain, now, pow) {
+            Ok(_) => report.loaded += 1,
+            Err(_) => report.skipped += 1,
+        }
+        if let Some(c) = children.get(&ids[i]) {
+            queue.extend(c.iter().copied());
+        }
+    }
+    report.skipped += n - visited.len().min(n);
+}
+
 impl ShareStore {
     /// Abre (o crea) el archivo y rellena `sc`, que debe estar vacía, con lo que contiene.
     /// `chain` debe tener ya todos los bloques cargados (los shares cuelgan de ellos).
@@ -177,6 +232,7 @@ impl ShareStore {
 
         let mut pos = 0usize;
         let mut records = 0usize;
+        let mut shares: Vec<Share> = Vec::new();
         let mut bad: Option<String> = None;
         while pos < data.len() {
             let rest = &data[pos..];
@@ -208,12 +264,14 @@ impl ShareStore {
             // `add_base`: si la sharechain guardada empezaba en un horizonte (el par ya había
             // podado su raíz) o si la poda quitó el principio, el primer share no tiene anterior
             records += 1;
-            match sc.add_base(share, chain, now, pow) {
-                Ok(_) => report.loaded += 1,
-                Err(_) => report.skipped += 1,
-            }
+            shares.push(share);
             pos += 4 + len + 8;
         }
+        // El archivo está en orden de llegada, pero puede contener varios tramos (p. ej. un nodo que
+        // reconstruyó su historial desde los pares y volvió a añadir lo que ya tenía): se aplican de
+        // los más antiguos a los más nuevos desde la raíz con más descendientes, en vez de en el
+        // orden del archivo (con el primer tramo cargado, los demás se rechazaban por falta de padre).
+        apply_in_order(shares, chain, sc, now, pow, &mut report);
         if let Some(reason) = bad {
             report.truncated_bytes = (data.len() - pos) as u64;
             report.reason = Some(reason);

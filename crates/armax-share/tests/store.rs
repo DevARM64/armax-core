@@ -193,3 +193,30 @@ fn opening_a_bloated_file_compacts_it_and_appends_still_work() {
     assert_eq!(rep4.truncated_bytes, 3);
     let _ = fs::remove_file(&p);
 }
+
+#[test]
+fn a_file_with_a_newer_segment_first_and_the_older_history_after_reloads_whole() {
+    // un nodo que rehízo su historial desde los pares añadió, tras lo que ya tenía, tramos más viejos
+    let (chain, ids) = chain_with(2, b"s");
+    let parent = *ids.last().unwrap();
+    let p = path("segments");
+    let (sc, st) = fill(&p, &chain, parent, 30);
+    drop(st);
+    let all: Vec<_> = sc.shares_in_order().into_iter().cloned().collect();
+    let q = path("segments2");
+    let mut sc_tmp = ShareChain::new(PARAMS);
+    let (mut st2, _) = ShareStore::open(&q, &chain, &mut sc_tmp, NOW, &mut SkipPow).unwrap();
+    // primero un tramo reciente suelto, después toda la historia desde el origen
+    for s in &all[sc.len() - 10..] {
+        st2.append(s).unwrap();
+    }
+    for s in &all {
+        st2.append(s).unwrap();
+    }
+    drop(st2);
+    let (sc2, _s, rep) = reopen(&q, &chain);
+    assert_eq!(sc2.tip(), sc.tip(), "{rep:?}");
+    assert_eq!(sc2.len(), sc.len(), "{rep:?}");
+    let _ = fs::remove_file(&p);
+    let _ = fs::remove_file(&q);
+}
