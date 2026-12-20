@@ -5,13 +5,15 @@
 > ARMax es una red de **pruebas**. Los coins de la testnet **no tienen valor**, la red puede reiniciarse sin aviso
 > y el software **no ha sido auditado**. No uses en ella una frase de respaldo que uses en otro lado.
 
+**Comunidad:** grupo de Telegram de testers (en inglés): https://t.me/ARMaxTestnet · Para reportar un error indica siempre la versión de la app (Ajustes → Acerca de).
+
 ## Qué necesitas
 * Teléfono **Android 8+ de 64 bits (arm64)**. Recomendado: 4 GB de RAM o más (cada hilo de minado usa ~384 MiB). La app permite como máximo **4 hilos** a propósito; el gobernador térmico puede usar menos según la memoria libre, la temperatura y la batería.
 * Datos móviles o Wi-Fi, y paciencia: con un solo teléfono un bloque tarda ~5 minutos.
 * No es necesario configurar nada de red: la app trae el nodo semilla del proyecto.
 
 ## Instalar
-1. Descarga el APK: **https://github.com/DevARM64/armax-core/releases/download/v0.1.5-testnet/ARMax-testnet-0.1.5.apk** (compara el SHA-256 con el publicado: ` 25E262971E592E02284E12457490ECDC3EA3981F16C2BA4F869FA32E3501B40D`).
+1. Descarga el APK: **https://github.com/DevARM64/armax-core/releases/download/v0.1.7-testnet/ARMax-testnet-0.1.7.apk** (compara el SHA-256 con el publicado: ` 5DE633B09FA882775DF6FE80C3F353B1A2CD3BA4F03EE7160407BA060197805F`).
 2. Ábrelo y acepta "instalar apps de origen desconocido" para tu navegador o gestor de archivos.
 3. Abre ARMax y permite las notificaciones. El chip superior debe decir **TESTNET**.
 4. Al crear la cartera, **anota la frase de respaldo en papel**. No la compartas ni la publiques.
@@ -38,13 +40,15 @@ Nos interesa especialmente: no sincroniza, se cierra, se calienta o gasta mucha 
 > ARMax is a **test** network. Testnet coins have **no value**, the network may be reset without notice, and the
 > software is **unaudited**. Do not use a recovery phrase that you use anywhere else.
 
+**Community:** testers' Telegram group: https://t.me/ARMaxTestnet · When reporting a bug, always include the app version (Settings > About).
+
 ### Requirements
 * **64-bit (arm64) Android 8+** phone. 4 GB RAM or more recommended (each mining thread uses ~384 MiB). The app allows **4 threads at most**, on purpose; the thermal governor may use fewer depending on free memory, temperature and battery.
 * Mobile data or Wi-Fi, and patience: with a single phone a block takes ~5 minutes.
 * No network setup needed: the app ships with the project's seed node.
 
 ### Install
-1. Download the APK: **https://github.com/DevARM64/armax-core/releases/download/v0.1.5-testnet/ARMax-testnet-0.1.5.apk** (compare its SHA-256 with the published one: ` 25E262971E592E02284E12457490ECDC3EA3981F16C2BA4F869FA32E3501B40D`).
+1. Download the APK: **https://github.com/DevARM64/armax-core/releases/download/v0.1.7-testnet/ARMax-testnet-0.1.7.apk** (compare its SHA-256 with the published one: ` 5DE633B09FA882775DF6FE80C3F353B1A2CD3BA4F03EE7160407BA060197805F`).
 2. Open it and allow "install unknown apps" for your browser or file manager.
 3. Open ARMax and allow notifications. The top chip must read **TESTNET**.
 4. When the wallet is created, **write the recovery phrase on paper**. Do not share or post it.
