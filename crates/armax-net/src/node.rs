@@ -299,6 +299,8 @@ pub struct Node {
     orphan_asked: HashSet<Hash32>,
     /// Shares que deben admitirse como base de una sharechain vacía (ver `try_bootstrap`).
     base_ids: HashSet<Hash32>,
+    /// Hasta cuándo no se validan más shares (tras un lote lento se deja el mismo tiempo a los pares).
+    cool_until: Option<std::time::Instant>,
     events: Vec<String>,
     cfg: NodeConfig,
     nonce: u64,
@@ -345,6 +347,7 @@ impl Node {
             orphan_log_at: 0,
             orphan_asked: HashSet::new(),
             base_ids: HashSet::new(),
+            cool_until: None,
             events: Vec::new(),
             cfg,
             nonce,
@@ -1245,6 +1248,16 @@ impl Node {
         if self.shares.is_none() {
             return;
         }
+        // Con una cola larga (un nodo que se pone al día) cada share cuesta de 0,2 s (teléfono) a
+        // 0,8 s (VPS de 1 núcleo): validar sin pausa dejaba sin atender el saludo de los pares
+        // (`saludo sin terminar`). Tras un lote lento se descansa el mismo tiempo.
+        if let Some(t) = self.cool_until {
+            if std::time::Instant::now() < t {
+                return;
+            }
+            self.cool_until = None;
+        }
+        let started = std::time::Instant::now();
         let mut budget = self.cfg.shares_per_step.max(1);
         while budget > 0 {
             let Some((peer, share)) = self.share_queue.pop_front() else { break };
@@ -1283,6 +1296,10 @@ impl Node {
                     self.misbehave(peer, self.cfg.ban_threshold)
                 }
             }
+        }
+        let took = started.elapsed();
+        if took > std::time::Duration::from_millis(100) {
+            self.cool_until = Some(std::time::Instant::now() + took);
         }
     }
 

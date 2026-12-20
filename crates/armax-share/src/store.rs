@@ -223,6 +223,11 @@ impl ShareStore {
         file.seek(SeekFrom::End(0))?;
         let mut store = ShareStore { file, path: path.to_path_buf(), genesis, records };
         if store.needs_compaction(sc.len()) {
+            // si lo leído se rechazó en su mayor parte, el archivo es la única prueba de por qué:
+            // se guarda una copia antes de reescribirlo
+            if report.skipped > report.loaded {
+                let _ = fs::copy(path, path.with_extension("db.rechazado"));
+            }
             store.compact(sc)?;
             report.compacted = true;
         }
