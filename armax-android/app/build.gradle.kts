@@ -20,8 +20,8 @@ android {
         applicationId = "org.armax.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 7
-        versionName = "0.1.6"
+        versionCode = 8
+        versionName = "0.1.7"
         // libarmax_ffi.so solo se compila para ARM de 64 bits (ver README)
         ndk { abiFilters += listOf("arm64-v8a") }
     }
