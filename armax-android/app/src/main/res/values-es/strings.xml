@@ -156,4 +156,12 @@
     <string name="settings_feedback_text">¿Encontraste un problema o tienes una idea? Abre un issue en GitHub. No incluyas tu frase de recuperación, llaves ni direcciones IP.</string>
     <string name="settings_feedback_button">Reportar en GitHub</string>
     <string name="settings_app_version">Versión de la app ARMax %1$s</string>
+    <string name="settings_data_section">Datos</string>
+    <string name="settings_reset_text">Borra la cadena y los datos del pool descargados en este teléfono y los vuelve a bajar de la red. Tu cartera y tu frase de recuperación NO se borran. Tarda unos minutos.</string>
+    <string name="settings_reset_button">Reiniciar datos de la cadena</string>
+    <string name="reset_confirm_title">¿Reiniciar los datos de la cadena?</string>
+    <string name="reset_confirm_body">El nodo se detendrá y la cadena se descargará de nuevo la próxima vez que lo inicies. Tu cartera se conserva.</string>
+    <string name="reset_confirm_yes">Reiniciar</string>
+    <string name="msg_reset_done">Datos de la cadena borrados. Inicia el nodo para descargarlos de nuevo.</string>
+    <string name="msg_reset_failed">No se pudieron borrar los datos de la cadena. Detén el nodo e inténtalo de nuevo.</string>
 </resources>

@@ -156,4 +156,12 @@
     <string name="settings_feedback_text">Found a problem or have an idea? Open an issue on GitHub. Please do not include your recovery phrase, keys or IP addresses.</string>
     <string name="settings_feedback_button">Report on GitHub</string>
     <string name="settings_app_version">ARMax app version %1$s</string>
+    <string name="settings_data_section">Data</string>
+    <string name="settings_reset_text">Deletes the blockchain and pool data downloaded on this phone and downloads them again from the network. Your wallet and recovery phrase are NOT deleted. It takes a few minutes.</string>
+    <string name="settings_reset_button">Reset chain data</string>
+    <string name="reset_confirm_title">Reset chain data?</string>
+    <string name="reset_confirm_body">The node will stop and the blockchain will be downloaded again the next time you start it. Your wallet is kept.</string>
+    <string name="reset_confirm_yes">Reset</string>
+    <string name="msg_reset_done">Chain data deleted. Start the node to download it again.</string>
+    <string name="msg_reset_failed">Could not delete the chain data. Stop the node and try again.</string>
 </resources>

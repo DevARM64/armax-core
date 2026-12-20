@@ -139,6 +139,38 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         NodeService.stop(ctx)
     }
 
+    /**
+     * Borra la cadena y los shares descargados de la red actual (la cartera vive aparte y NO se toca)
+     * para que el nodo los vuelva a bajar de la red. Para el nodo antes si estaba en marcha.
+     */
+    fun resetChainData() {
+        if (_busy.value) return
+        _busy.value = true
+        thread {
+            try {
+                if (NodeState.running.value) {
+                    NodeService.stop(ctx)
+                    var waited = 0
+                    while (NodeState.running.value && waited < 100) { // hasta ~10 s
+                        Thread.sleep(100)
+                        waited++
+                    }
+                }
+                if (NodeState.running.value) {
+                    _message.value = ctx.getString(R.string.msg_reset_failed)
+                } else {
+                    val dir = NodeService.dataDir(ctx, _settings.value.network)
+                    val ok = !dir.exists() || dir.deleteRecursively()
+                    _message.value = ctx.getString(if (ok) R.string.msg_reset_done else R.string.msg_reset_failed)
+                }
+            } catch (e: Throwable) {
+                _message.value = e.message ?: e.toString()
+            } finally {
+                _busy.value = false
+            }
+        }
+    }
+
     fun saveSettings(s: Settings) {
         store.save(s)
         _settings.value = s
