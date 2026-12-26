@@ -79,7 +79,7 @@ fn height_of(s: &str) -> u64 {
 fn wallet_roundtrip_and_errors() {
     let (phrase, sealed, addr) = create_wallet();
     assert_eq!(phrase.split_whitespace().count(), 12);
-    assert!(addr.starts_with("arm"), "{addr}");
+    assert!(addr.starts_with("tarm"), "{addr}");
 
     // restaurar con la frase da la misma dirección
     let v = vault();

@@ -8,8 +8,10 @@
 use armax_chain::Address;
 use armax_vm::sha256::sha256_cat;
 
-/// Prefijo legible de las direcciones de la red principal.
+/// Prefijo legible de las direcciones de la red principal (`arm1…`).
 pub const HRP: &str = "arm";
+/// Prefijo de las redes de prueba (`tarm1…`): una dirección de prueba no se confunde con una real.
+pub const HRP_TESTNET: &str = "tarm";
 /// Versión del tipo de dirección (0 = hash de clave pública Ed25519).
 pub const ADDRESS_VERSION: u8 = 0;
 
@@ -179,9 +181,44 @@ pub fn decode(s: &str) -> Result<Address, AddressError> {
     Ok(Address(arr))
 }
 
+/// Dirección de una red de prueba: `tarm1…` (los mismos bytes que la de la red principal).
+pub fn encode_testnet(addr: &Address) -> String {
+    let mut data = vec![ADDRESS_VERSION];
+    data.extend(to_5bit(&addr.0));
+    bech32m_encode(HRP_TESTNET, &data)
+}
+
+/// Lee una dirección en una red de prueba: `tarm1…`, y durante la transición también la forma
+/// anterior `arm1…` (misma clave y mismos bytes), para no invalidar las direcciones ya guardadas.
+pub fn decode_testnet(s: &str) -> Result<Address, AddressError> {
+    let (hrp, data) = bech32m_decode(s)?;
+    if hrp != HRP_TESTNET && hrp != HRP {
+        return Err(AddressError::WrongPrefix);
+    }
+    let (&version, rest) = data.split_first().ok_or(AddressError::BadPayload)?;
+    if version != ADDRESS_VERSION {
+        return Err(AddressError::BadVersion(version));
+    }
+    let bytes = from_5bit(rest).ok_or(AddressError::BadPayload)?;
+    let arr: [u8; 32] = bytes.try_into().map_err(|_| AddressError::BadPayload)?;
+    Ok(Address(arr))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn testnet_addresses_use_tarm_and_still_read_the_old_prefix() {
+        let a = Address([7u8; 32]);
+        let t = encode_testnet(&a);
+        assert!(t.starts_with("tarm1"), "{t}");
+        assert_eq!(decode_testnet(&t), Ok(a));
+        assert_eq!(decode_testnet(&encode(&a)), Ok(a)); // forma anterior
+        assert_eq!(decode(&t), Err(AddressError::WrongPrefix)); // la red principal no acepta la de prueba
+        // mismos bytes: solo cambia el texto
+        assert_ne!(t, encode(&a));
+    }
 
     #[test]
     fn bip350_valid_strings_decode() {

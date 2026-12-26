@@ -20,7 +20,12 @@ data class MinerStatus(
     val blocks: Long,
     val sharesFound: Long,
     val batteryTempC: Double?,
-)
+    /** "sync" | "peers" | "pool" si el minero espera; vacío si trabaja. */
+    val waiting: String = "",
+) {
+    /** Lo que se muestra como estado: la espera tiene prioridad sobre el motivo del gobernador. */
+    fun shownReason(): String = if (waiting.isNotEmpty()) "wait_$waiting" else reason
+}
 
 data class PoolStatus(val shares: Long, val orphans: Long, val myPpm: Long?)
 
@@ -221,6 +226,7 @@ object Armax {
                     blocks = it.getLong("blocks"),
                     sharesFound = it.optLong("shares_found", 0),
                     batteryTempC = if (it.isNull("battery_temp_c")) null else it.getDouble("battery_temp_c"),
+                    waiting = it.optString("waiting", ""),
                 )
             },
             pool = p?.let {

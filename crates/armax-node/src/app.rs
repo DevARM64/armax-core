@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use armax_chain::{Address, DamperParams, SkipPow};
-use armax_keys::address::{decode, encode};
+use armax_keys::address::{decode_testnet as decode, encode_testnet as encode};
 use armax_keys::ed25519::Keypair;
 use armax_keys::rng::fill_os_random;
 use armax_ledger::Ledger;
@@ -76,6 +76,8 @@ pub struct MinerSnapshot {
     pub blocks_found: u64,
     pub battery_temp_c: Option<f64>,
     pub shares_found: u64,
+    /// "sync" | "peers" | "pool" mientras el minero espera; vacío si trabaja.
+    pub waiting: String,
 }
 
 /// Estado de la sharechain (solo con `pool`).
@@ -224,6 +226,7 @@ impl App {
                 use_governor: cfg.use_governor,
                 thermal: cfg.thermal,
                 sensors: cfg.sensors.clone(),
+                wait_for_peers: !cfg.connect.is_empty(),
             };
             Some(Miner::start(handle.clone(), address.unwrap(), mc))
         } else {
@@ -284,6 +287,7 @@ impl App {
                 blocks_found: st.blocks_found,
                 battery_temp_c: st.battery_temp_c,
                 shares_found: st.shares_found,
+                waiting: st.waiting,
             }
         });
         let me = self.address;

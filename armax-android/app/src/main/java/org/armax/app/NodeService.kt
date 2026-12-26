@@ -219,7 +219,7 @@ class NodeService : Service() {
         val s = NodeState.status.value ?: return
         val m = s.miner
         val text = if (m != null) {
-            getString(R.string.notif_status_mining, s.height, s.readyPeers, "%.1f".format(m.hashrate), reasonLabel(this, m.reason))
+            getString(R.string.notif_status_mining, s.height, s.readyPeers, "%.1f".format(m.hashrate), reasonLabel(this, m.shownReason()))
         } else {
             getString(R.string.notif_status, s.height, s.readyPeers)
         }
@@ -257,6 +257,9 @@ fun reasonLabel(ctx: Context, reason: String): String {
         "Cooling" -> R.string.reason_Cooling
         "LowMemory" -> R.string.reason_LowMemory
         "sin gobernador" -> R.string.reason_NoGovernor
+        "wait_sync" -> R.string.reason_wait_sync
+        "wait_peers" -> R.string.reason_wait_peers
+        "wait_pool" -> R.string.reason_wait_pool
         else -> return reason
     }
     return ctx.getString(id)
@@ -265,6 +268,6 @@ fun reasonLabel(ctx: Context, reason: String): String {
 /** 0 = marcha normal, 1 = limitada o a medias, 2 = detenida. Para colorear el estado del minero. */
 fun reasonSeverity(reason: String): Int = when (reason) {
     "Running", "Ramping", "sin gobernador" -> 0
-    "LimitedByTemperature", "LimitedByMemory", "NotCharging", "LowBattery", "ScreenOn", "Cooling", "LowMemory" -> 1
+    "LimitedByTemperature", "LimitedByMemory", "NotCharging", "LowBattery", "ScreenOn", "Cooling", "LowMemory", "wait_sync", "wait_peers", "wait_pool" -> 1
     else -> 2
 }

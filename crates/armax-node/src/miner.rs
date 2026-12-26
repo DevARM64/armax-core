@@ -8,7 +8,11 @@
 //!   la recompensa entre los mineros recientes y los hilos buscan nonces contra el umbral fácil
 //!   (`ratio` veces menos difícil). Cada share hallado se entrega al nodo, que lo difunde y, si
 //!   además cumple el target del bloque, lo publica como bloque. Si no hay plantilla de share
-//!   (p. ej. la sharechain va por delante de nuestros bloques) se mina un bloque en solitario.
+//!   (p. ej. la sharechain va por delante de nuestros bloques) se espera: en modo pool nunca se
+//!   mina en solitario.
+//! * No se mina mientras el nodo sincroniza ni mientras no tenga ningún par (si debía conectarse
+//!   a alguien): sin conocer la punta real de la red, los bloques caerían en una rama que se
+//!   descarta al ponerse al día y la cartera vería monedas "madurando" que luego desaparecen.
 //! * Cada **hilo de trabajo** prueba nonces en su propio rango. Cuando el gobernador térmico
 //!   lo deja en pausa libera sus 384 MiB.
 //! * El **gobernador** (`armax-thermal`) lee batería, carga, temperatura y memoria cada 10 s y
@@ -61,6 +65,10 @@ pub struct MinerConfig {
     pub thermal: ThermalConfig,
     /// Sensores empujados desde fuera; `None` = leer el dispositivo (sysfs/Termux:API).
     pub sensors: Option<SharedSensors>,
+    /// No minar mientras no haya al menos un par listo. Se activa cuando el nodo debe conectarse
+    /// a alguien (semillas): sin pares no se conoce la punta real de la red y todo lo minado
+    /// caería en una rama que se descarta al sincronizar.
+    pub wait_for_peers: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -71,6 +79,9 @@ pub struct MinerStatus {
     /// Shares hallados y aceptados por el nodo (los que además fueron bloque cuentan en ambos).
     pub shares_found: u64,
     pub battery_temp_c: Option<f64>,
+    /// Por qué el minero está parado aunque el gobernador lo permita: "sync" (el nodo sincroniza),
+    /// "peers" (aún sin ningún par), "pool" (la sharechain aún no permite crear shares); vacío = trabaja.
+    pub waiting: String,
 }
 
 struct Job {
@@ -261,10 +272,24 @@ fn coordinator(handle: Arc<NodeHandle>, addr: Address, cfg: MinerConfig, sh: Arc
             st.reason = "sin gobernador".into();
         }
         // 3. ¿hace falta una plantilla nueva?
-        let (tip, share_tip) = match handle.query(|n| (n.ledger().tip_id(), n.sharechain().and_then(|s| s.tip()))) {
+        let (tip, share_tip, syncing, ready) = match handle.query(|n| {
+            (n.ledger().tip_id(), n.sharechain().and_then(|s| s.tip()), n.is_syncing(), n.ready_peer_count())
+        }) {
             Some(t) => t,
             None => return,
         };
+        // Mientras el nodo sincroniza (o aún no tiene ningún par al que debía conectarse) no se
+        // conoce la punta real de la red: lo que se minara caería en una rama vieja que se descarta
+        // al ponerse al día. Se retira el trabajo (los hilos paran y liberan memoria) y se espera.
+        if syncing || (cfg.wait_for_peers && ready == 0) {
+            sh.status.lock().unwrap().waiting = if syncing { "sync" } else { "peers" }.into();
+            if sh.job.lock().unwrap().take().is_some() {
+                sh.gen.fetch_add(1, Relaxed);
+            }
+            force = true;
+            thread::sleep(Duration::from_millis(250));
+            continue;
+        }
         let stale = match sh.job.lock().unwrap().as_ref() {
             // un share nuevo (propio o ajeno) cambia el reparto: la plantilla anterior ya no vale
             Some(j) => {
@@ -283,7 +308,10 @@ fn coordinator(handle: Arc<NodeHandle>, addr: Address, cfg: MinerConfig, sh: Arc
                     let h = n.ledger().tip_height() + 1;
                     let tip_ts = n.ledger().chain().header(&tip).map(|x| x.timestamp).unwrap_or(0);
                     let ts = wall().max(tip_ts + 1);
-                    if pool && n.sharechain().is_some() {
+                    if pool {
+                        // En modo pool nunca se cae a minar en solitario: sin plantilla de share
+                        // (sharechain aún sin cargar o por delante de nuestros bloques) se espera.
+                        n.sharechain()?;
                         // las transacciones del mempool que caben en un share, con sus comisiones
                         let cands = n.pool().candidates();
                         let (txs, fees) = n.ledger_mut().select_txs_within(&cands, MAX_SHARE_TXS, MAX_SHARE_TX_BYTES);
@@ -292,13 +320,12 @@ fn coordinator(handle: Arc<NodeHandle>, addr: Address, cfg: MinerConfig, sh: Arc
                         // si algo no encaja, un share sin transacciones sigue siendo válido
                         let s = sc
                             .template_with(chain, tip, addr, ts, txs, fees)
-                            .or_else(|_| sc.template(chain, tip, addr, ts));
-                        if let Ok(s) = s {
-                            let st = share_target(&s.header.target, sc.params().ratio);
-                            let seed = chain.epoch_seed_for(&tip, h).ok()?;
-                            let fb = FullBlock { block: s.to_block(), txs: s.txs };
-                            return Some((fb, seed, tip, sc.tip(), Some(st)));
-                        }
+                            .or_else(|_| sc.template(chain, tip, addr, ts))
+                            .ok()?;
+                        let st = share_target(&s.header.target, sc.params().ratio);
+                        let seed = chain.epoch_seed_for(&tip, h).ok()?;
+                        let fb = FullBlock { block: s.to_block(), txs: s.txs };
+                        return Some((fb, seed, tip, sc.tip(), Some(st)));
                     }
                     let cands = n.pool().candidates();
                     let fb = n.ledger_mut().build_template(&[(addr, 1_000_000)], ts, b"armax".to_vec(), &cands).ok()?;
@@ -306,7 +333,16 @@ fn coordinator(handle: Arc<NodeHandle>, addr: Address, cfg: MinerConfig, sh: Arc
                     Some((fb, seed, tip, None, None))
                 })
                 .flatten();
+            if tpl.is_none() && pool {
+                // sin plantilla de share no se sigue minando sobre la anterior: sería una punta vieja
+                sh.status.lock().unwrap().waiting = "pool".into();
+                if sh.job.lock().unwrap().take().is_some() {
+                    sh.gen.fetch_add(1, Relaxed);
+                }
+                force = true;
+            }
             if let Some((fb, seed, tip, share_tip, share_target)) = tpl {
+                sh.status.lock().unwrap().waiting.clear();
                 let table = match &cached {
                     Some((s, t)) if *s == seed => t.clone(),
                     _ => {

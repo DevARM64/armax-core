@@ -20,8 +20,8 @@ android {
         applicationId = "org.armax.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 8
-        versionName = "0.1.7"
+        versionCode = 9
+        versionName = "0.1.8"
         // libarmax_ffi.so solo se compila para ARM de 64 bits (ver README)
         ndk { abiFilters += listOf("arm64-v8a") }
     }
@@ -65,6 +65,9 @@ dependencies {
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.activity:activity-compose:1.9.0")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.2")
+    // Huella / rostro / PIN del teléfono (diálogo del sistema) y la actividad base que lo necesita
+    implementation("androidx.biometric:biometric:1.1.0")
+    implementation("androidx.fragment:fragment-ktx:1.6.2")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.2")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
     // JNA: carga libarmax_ffi.so sin escribir JNI

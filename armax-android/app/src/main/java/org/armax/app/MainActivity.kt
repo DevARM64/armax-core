@@ -9,7 +9,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
-import androidx.activity.ComponentActivity
+import androidx.fragment.app.FragmentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -78,7 +78,7 @@ import java.util.Date
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
@@ -86,6 +86,16 @@ class MainActivity : ComponentActivity() {
                 ArmaxApp()
             }
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        AppLock.onForeground(this)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        AppLock.onBackground()
     }
 }
 
@@ -95,11 +105,16 @@ fun ArmaxApp(vm: MainViewModel = viewModel()) {
     val message by vm.message.collectAsStateWithLifecycle()
 
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-        when (phase) {
-            Phase.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-            Phase.Onboarding -> OnboardingScreen(vm)
-            Phase.Backup -> BackupScreen(vm)
-            Phase.Home -> HomeScreen(vm)
+        if (AppLock.locked) {
+            // bloqueada: no se compone nada de la cartera (saldo, direcciones, frase)
+            LockScreen()
+        } else {
+            when (phase) {
+                Phase.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                Phase.Onboarding -> OnboardingScreen(vm)
+                Phase.Backup -> BackupScreen(vm)
+                Phase.Home -> HomeScreen(vm)
+            }
         }
     }
     message?.let { m ->
@@ -356,7 +371,7 @@ private fun MiningPanel(s: NodeStatus, hashrates: List<Float>) {
                 Spacer(Modifier.width(6.dp))
                 Text(stringResource(R.string.unit_hs), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.weight(1f))
-                Chip(reasonLabel(ctx, m.reason), toneColor(reasonSeverity(m.reason)))
+                Chip(reasonLabel(ctx, m.shownReason()), toneColor(reasonSeverity(m.shownReason())))
             }
             Sparkline(hashrates, MaterialTheme.colorScheme.primary, Modifier.fillMaxWidth().height(56.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -611,6 +626,11 @@ fun SendTab(vm: MainViewModel) {
     var fee by rememberSaveable { mutableStateOf("") }
     var confirm by remember { mutableStateOf(false) }
     var scanInvalid by remember { mutableStateOf(false) }
+    var authError by remember { mutableStateOf<String?>(null) }
+    val sendCtx = LocalContext.current
+    val sendActivity = sendCtx.findActivity()
+    val authTitle = stringResource(R.string.send_auth_title)
+    val authSubtitle = stringResource(R.string.send_auth_subtitle, amount)
     val scanPrompt = stringResource(R.string.scan_prompt)
     val scanner = rememberLauncherForActivityResult(ScanContract()) { result ->
         val raw = result.contents
@@ -684,10 +704,24 @@ fun SendTab(vm: MainViewModel) {
             confirmButton = {
                 TextButton(onClick = {
                     confirm = false
-                    vm.send(to, amount, fee)
+                    if (sendActivity != null && SecurityPrefs.confirmSend(sendCtx) && Biometric.available(sendCtx)) {
+                        // el envío solo sale si el dueño del teléfono lo confirma con huella, rostro o PIN
+                        Biometric.authenticate(sendActivity, authTitle, authSubtitle, { vm.send(to, amount, fee) }, { m ->
+                            if (m.isNotEmpty()) authError = m
+                        })
+                    } else {
+                        vm.send(to, amount, fee)
+                    }
                 }) { Text(stringResource(R.string.send_action)) }
             },
             dismissButton = { TextButton(onClick = { confirm = false }) { Text(stringResource(R.string.cancel)) } },
+        )
+    }
+    authError?.let { m ->
+        AlertDialog(
+            onDismissRequest = { authError = null },
+            confirmButton = { TextButton(onClick = { authError = null }) { Text(stringResource(R.string.ok)) } },
+            text = { Text(m) },
         )
     }
 }
@@ -782,6 +816,8 @@ fun SettingsTab(vm: MainViewModel) {
             modifier = Modifier.fillMaxWidth(),
         ) { Text(stringResource(R.string.settings_save)) }
 
+        SecurityPanel()
+
         Panel(title = stringResource(R.string.settings_language_section)) {
             Text(
                 stringResource(R.string.settings_language_system),
@@ -829,6 +865,9 @@ fun SettingsTab(vm: MainViewModel) {
             OutlinedButton(onClick = { openFeedback(ctx) }, modifier = Modifier.fillMaxWidth()) {
                 Text(stringResource(R.string.settings_feedback_button))
             }
+            OutlinedButton(onClick = { openTelegram(ctx) }, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(R.string.settings_telegram_button))
+            }
         }
 
         Panel(title = stringResource(R.string.settings_about_section)) {
@@ -847,6 +886,12 @@ private fun openFeedback(ctx: Context) {
     val body = "App version: $version\nAndroid: ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})\nDevice: ${Build.MANUFACTURER} ${Build.MODEL}\n\nWhat happened:\n\n"
     val url = "https://github.com/DevARM64/armax-core/issues/new?body=" + Uri.encode(body)
     val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    runCatching { ctx.startActivity(intent) }
+}
+
+/** Abre el grupo de Telegram de la testnet (en la app de Telegram si está instalada, si no en el navegador). */
+private fun openTelegram(ctx: Context) {
+    val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://t.me/ARMaxTestnet")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     runCatching { ctx.startActivity(intent) }
 }
 
@@ -870,5 +915,84 @@ private fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Un
 internal fun parseScannedAddress(raw: String): String? {
     val t = raw.trim().let { if (it.startsWith("armax:", ignoreCase = true)) it.substring(6) else it }
         .substringBefore('?').trim()
-    return if (t.startsWith("arm1") && t.length in 20..120 && t.all { it.isLetterOrDigit() }) t else null
+    return if ((t.startsWith("tarm1") || t.startsWith("arm1")) && t.length in 20..120 && t.all { it.isLetterOrDigit() }) t else null
+}
+
+
+// ----------------------------------------------------------------------------------------------
+// Seguridad: bloqueo de la app y confirmación de envíos con huella / rostro / PIN del teléfono
+// ----------------------------------------------------------------------------------------------
+
+@Composable
+fun LockScreen() {
+    val ctx = LocalContext.current
+    val activity = ctx.findActivity()
+    var error by remember { mutableStateOf<String?>(null) }
+    val title = stringResource(R.string.lock_title)
+
+    fun unlock() {
+        if (activity == null) return
+        Biometric.authenticate(activity, title, null, { AppLock.unlock() }, { m -> error = m.ifEmpty { null } })
+    }
+    LaunchedEffect(Unit) { unlock() }
+
+    Column(
+        Modifier.fillMaxSize().padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Logo(size = 72.dp)
+        Text(title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        Text(
+            stringResource(R.string.lock_note),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        Button(onClick = { unlock() }, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.lock_unlock)) }
+    }
+}
+
+@Composable
+private fun SecurityPanel() {
+    val ctx = LocalContext.current
+    val activity = ctx.findActivity()
+    var lockOn by remember { mutableStateOf(SecurityPrefs.lockEnabled(ctx)) }
+    var sendOn by remember { mutableStateOf(SecurityPrefs.confirmSend(ctx)) }
+    var info by remember { mutableStateOf<String?>(null) }
+    val unavailable = stringResource(R.string.security_unavailable)
+    val authTitle = stringResource(R.string.security_auth_title)
+
+    // Cambiar un ajuste de seguridad exige verificar al usuario (también para apagarlo, para que
+    // quien tenga el teléfono desbloqueado un momento no pueda quitarlo). Si el teléfono no puede
+    // verificar, apagarlo se permite sin más y encenderlo se rechaza con una explicación.
+    fun change(target: Boolean, commit: () -> Unit) {
+        val ready = activity != null && Biometric.available(ctx)
+        if (!ready) {
+            if (target) info = unavailable else commit()
+            return
+        }
+        Biometric.authenticate(activity!!, authTitle, null, { commit() }, { m -> if (m.isNotEmpty()) info = m })
+    }
+
+    Panel(title = stringResource(R.string.security_section)) {
+        SwitchRow(stringResource(R.string.security_lock), lockOn) { v ->
+            change(v) { lockOn = v; SecurityPrefs.setLock(ctx, v) }
+        }
+        SwitchRow(stringResource(R.string.security_send), sendOn) { v ->
+            change(v) { sendOn = v; SecurityPrefs.setConfirmSend(ctx, v) }
+        }
+        Text(
+            stringResource(R.string.security_note),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+    info?.let { m ->
+        AlertDialog(
+            onDismissRequest = { info = null },
+            confirmButton = { TextButton(onClick = { info = null }) { Text(stringResource(R.string.ok)) } },
+            text = { Text(m) },
+        )
+    }
 }

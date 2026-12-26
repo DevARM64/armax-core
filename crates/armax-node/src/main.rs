@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::mpsc;
 use std::time::Duration;
 
-use armax_keys::address::encode;
+use armax_keys::address::encode_testnet as encode;
 use armax_node::app::{App, AppConfig};
 use armax_node::network::Network;
 use armax_node::walletfile::WalletFile;

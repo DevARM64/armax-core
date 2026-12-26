@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 
 use armax_chain::block::genesis_block;
 use armax_chain::{Address, DamperParams, SkipPow, COIN};
-use armax_keys::address::{decode, encode};
+use armax_keys::address::{decode_testnet as decode, encode_testnet as encode};
 use armax_ledger::Ledger;
 use armax_mempool::{Mempool, MempoolConfig};
 use armax_node::app::{App, AppConfig};
@@ -48,7 +48,7 @@ fn wallet_file_roundtrip_and_permissions() {
     assert_eq!(w.address().unwrap(), again.address().unwrap());
     assert!(WalletFile::create(&p).is_err(), "no se sobrescribe");
     let a = encode(&w.address().unwrap());
-    assert!(a.starts_with("arm1"));
+    assert!(a.starts_with("tarm1"));
     assert_eq!(decode(&a).unwrap(), w.address().unwrap());
     #[cfg(unix)]
     {
@@ -367,6 +367,38 @@ fn the_history_shows_what_was_mined_sent_and_received() {
     // el límite se respeta
     assert_eq!(a.history(2).unwrap().len(), 2);
     let _ = a_addr;
+    b.shutdown();
+    a.shutdown();
+}
+
+#[test]
+fn a_miner_that_must_connect_does_not_mine_without_peers() {
+    // Un teléfono recién abierto que aún no llega a ninguna semilla no debe minar sobre su cadena
+    // vacía: esos bloques caerían en una rama que se descarta al sincronizar.
+    let d = TmpDir::new("nopeers");
+    let wpath = d.0.join("m.wallet");
+    WalletFile::create(&wpath).unwrap();
+    // puerto cerrado: la semilla no responde
+    let dead: std::net::SocketAddr = "127.0.0.1:9".parse().unwrap();
+    let a = App::start(cfg(Network::Fast, &d, "a", Some(wpath), false, vec![dead], true)).unwrap();
+    std::thread::sleep(Duration::from_secs(6));
+    let snap = a.snapshot();
+    assert_eq!(snap.miner.as_ref().unwrap().hashrate, 0.0, "los hilos no deben ni empezar a buscar");
+    assert_eq!(snap.height, 0, "no debe minar sin pares");
+    assert_eq!(snap.miner.as_ref().unwrap().waiting, "peers", "la app debe poder decir por qué espera");
+    a.shutdown();
+}
+
+#[test]
+fn a_miner_that_must_connect_starts_mining_once_a_peer_is_ready() {
+    let d = TmpDir::new("withpeer");
+    let wpath = d.0.join("m.wallet");
+    WalletFile::create(&wpath).unwrap();
+    // A: solo sirve (sin minar); B: marca a A y mina
+    let a = App::start(cfg(Network::Fast, &d, "a", None, true, vec![], false)).unwrap();
+    let a_addr = a.handle.local_addr.unwrap();
+    let b = App::start(cfg(Network::Fast, &d, "b", Some(wpath), false, vec![a_addr], true)).unwrap();
+    wait_until("B mina y A recibe los bloques", 120, || a.handle.query(|n| n.ledger().tip_height()).unwrap() >= 2);
     b.shutdown();
     a.shutdown();
 }

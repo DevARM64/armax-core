@@ -29,7 +29,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use armax_keys::address::{decode, encode};
+use armax_keys::address::{decode_testnet as decode, encode_testnet as encode};
 use armax_keys::bip39::Mnemonic;
 use armax_keys::ed25519::wipe;
 use armax_keys::rng::fill_os_random;
@@ -595,13 +595,14 @@ pub unsafe extern "C" fn armax_node_status(handle: *mut c_void, out: *mut c_char
         let n = h.app.snapshot();
         let miner = match &n.miner {
             Some(m) => format!(
-                "{{\"threads\":{},\"reason\":\"{}\",\"hashrate\":{:.2},\"blocks\":{},\"shares_found\":{},\"battery_temp_c\":{}}}",
+                "{{\"threads\":{},\"reason\":\"{}\",\"hashrate\":{:.2},\"blocks\":{},\"shares_found\":{},\"battery_temp_c\":{},\"waiting\":\"{}\"}}",
                 m.threads,
                 m.reason.replace('"', ""),
                 m.hashrate,
                 m.blocks_found,
                 m.shares_found,
-                json_opt_num(m.battery_temp_c)
+                json_opt_num(m.battery_temp_c),
+                m.waiting
             ),
             None => "null".into(),
         };
