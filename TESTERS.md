@@ -13,7 +13,7 @@
 * No es necesario configurar nada de red: la app trae el nodo semilla del proyecto.
 
 ## Instalar
-1. Descarga el APK: **https://github.com/DevARM64/armax-core/releases/download/v0.1.7-testnet/ARMax-testnet-0.1.7.apk** (compara el SHA-256 con el publicado: ` 6358BF19E0CCB4E226D9DECEBA0B35C52BFD6E68B1A6D79930470FF5B0A27853`).
+1. Descarga el APK: **https://github.com/DevARM64/armax-core/releases/download/v0.1.8-testnet/ARMax-testnet-0.1.8.apk** (compara el SHA-256 con el publicado: ` B717786921D160DB722513D497A4547127DF824EC9C2C13898A57883AE84E3A2`).
 2. Ábrelo y acepta "instalar apps de origen desconocido" para tu navegador o gestor de archivos.
 3. Abre ARMax y permite las notificaciones. El chip superior debe decir **TESTNET**.
 4. Al crear la cartera, **anota la frase de respaldo en papel**. No la compartas ni la publiques.
@@ -48,7 +48,7 @@ Nos interesa especialmente: no sincroniza, se cierra, se calienta o gasta mucha 
 * No network setup needed: the app ships with the project's seed node.
 
 ### Install
-1. Download the APK: **https://github.com/DevARM64/armax-core/releases/download/v0.1.7-testnet/ARMax-testnet-0.1.7.apk** (compare its SHA-256 with the published one: ` 6358BF19E0CCB4E226D9DECEBA0B35C52BFD6E68B1A6D79930470FF5B0A27853`).
+1. Download the APK: **https://github.com/DevARM64/armax-core/releases/download/v0.1.8-testnet/ARMax-testnet-0.1.8.apk** (compare its SHA-256 with the published one: ` B717786921D160DB722513D497A4547127DF824EC9C2C13898A57883AE84E3A2`).
 2. Open it and allow "install unknown apps" for your browser or file manager.
 3. Open ARMax and allow notifications. The top chip must read **TESTNET**.
 4. When the wallet is created, **write the recovery phrase on paper**. Do not share or post it.
